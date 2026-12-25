@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BOOST — Real-Time Multiplayer Card Game</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="confetti-bg" aria-hidden="true"></div>
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- 1. HOME / JOIN VIEW -->
+  <section id="view-home" class="view active">
+    <div class="hero-card">
+      <div class="boost-ribbon-wrap">
+        <div class="boost-logo">BOOST</div>
+        <div class="topic-ribbon">★ CARD MATCH PARTY ★</div>
+      </div>
+      <p class="subtitle">The classic school-time card game, live with friends!</p>
+
+      <div class="field">
+        <label for="username-input">Your Name</label>
+        <input id="username-input" type="text" maxlength="18" placeholder="e.g. Vijay" />
+      </div>
+
+      <div class="field">
+        <label>Pick Your Avatar</label>
+        <div id="avatar-picker" class="avatar-picker"></div>
+      </div>
+
+      <button id="btn-create-room" class="btn btn-primary btn-lg">Create New Room</button>
+
+      <div class="divider"><span>OR JOIN WITH CODE</span></div>
+
+      <div class="join-row">
+        <input id="room-code-input" type="text" maxlength="6" placeholder="BXT782" />
+        <button id="btn-join-room" class="btn btn-secondary">Join</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. LOBBY & SETUP VIEW -->
+  <section id="view-lobby" class="view">
+    <div class="panel">
+      <div class="lobby-header">
+        <div>
+          <span class="label-sm">ROOM CODE</span>
+          <div class="room-code-row">
+            <h2 id="lobby-room-code">------</h2>
+            <button id="btn-copy-code" class="btn btn-small">Copy</button>
+            <button id="btn-invite-link" class="btn btn-small">Invite Link</button>
+          </div>
+        </div>
+        <button id="btn-leave-lobby" class="btn btn-ghost">Leave</button>
+      </div>
+
+      <div class="setup-box">
+        <div class="field">
+          <label for="topic-input">Topic <span id="topic-role-hint" class="hint"></span></label>
+          <input id="topic-input" type="text" maxlength="32" placeholder="e.g. Hero Names" />
+          <div class="topic-chips">
+            <button type="button" class="chip" data-topic="Hero Names">Hero Names</button>
+            <button type="button" class="chip" data-topic="Movie Names">Movies</button>
+            <button type="button" class="chip" data-topic="Cricket Players">Cricket</button>
+            <button type="button" class="chip" data-topic="Animals">Animals</button>
+            <button type="button" class="chip" data-topic="Cartoon Characters">Cartoons</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="card-name-input">Your Secret Card Name (copied × 3)</label>
+          <div class="join-row">
+            <input id="card-name-input" type="text" maxlength="22" placeholder="e.g. Superman" />
+            <button id="btn-submit-name" class="btn btn-secondary">Save</button>
+          </div>
+          <p id="submitted-name-status" class="status-text"></p>
+        </div>
+      </div>
+
+      <h3 class="section-title">Players (<span id="player-count">0</span>)</h3>
+      <ul id="lobby-player-list" class="player-list"></ul>
+
+      <button id="btn-start-game" class="btn btn-primary btn-lg hidden">Start Game</button>
+      <p id="lobby-wait-msg" class="wait-msg">Waiting for the host to start...</p>
+    </div>
+  </section>
+
+  <!-- 3. GAMEPLAY TABLE VIEW -->
+  <section id="view-game" class="view">
+    <header class="game-header">
+      <div class="room-pill">
+        <span>ROOM: <strong id="game-room-code">------</strong></span>
+        <button id="btn-game-copy" class="copy-chip">Copy</button>
+      </div>
+
+      <div class="boost-ribbon-wrap compact">
+        <div class="boost-logo">BOOST</div>
+        <div class="topic-ribbon">★ TOPIC: <span id="game-topic">HERO NAMES</span> ★</div>
+      </div>
+
+      <div class="header-icons">
+        <div class="icon-pill" title="Round">🔄 <span id="game-round">1</span></div>
+        <button id="btn-sound-toggle" class="icon-pill icon-btn" title="Sound">🔊</button>
+        <button id="btn-leave-game" class="icon-pill icon-btn" title="Leave">✖</button>
+      </div>
+    </header>
+
+    <div id="pass-banner" class="pass-banner">
+      Ready to start passing cards!
+    </div>
+
+    <div class="felt-table-wrap">
+      <div class="felt-table">
+        <div id="seats-layer" class="seats-layer"></div>
+
+        <div class="table-center">
+          <div class="pass-cycle-label">PASSING CARDS ↻</div>
+          <div class="center-ring">
+            <button id="btn-boost" class="btn-boost">BOOST!</button>
+          </div>
+          <p class="boost-hint">TAP WHEN YOU HAVE<br />3 MATCHING CARDS!</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="hand-dock">
+      <div class="hand-dock-title">
+        YOUR PRIVATE HAND (<span id="hand-count">3</span> CARDS)
+      </div>
+      <div id="player-hand" class="cards-row"></div>
+      <p id="hand-footer-hint" class="hand-footer-hint">Select 1 card to pass</p>
+    </div>
+
+    <!-- BOOST HAND-STACK REACTION OVERLAY -->
+    <div id="boost-overlay" class="overlay hidden">
+      <div class="overlay-card">
+        <div class="boost-banner">⚡ BOOST! ⚡</div>
+        <p id="boost-caller-text" class="boost-caller-text"></p>
+        <button id="btn-slap-hand" class="hand-slap-btn">
+          <span class="palm">✋</span>
+          <span>TAP TO PLACE HAND!</span>
+        </button>
+        <div id="reaction-stack-list" class="reaction-list"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. RESULTS VIEW -->
+  <section id="view-results" class="view">
+    <div class="panel results-panel">
+      <div class="trophy">🏆</div>
+      <h2 id="winner-heading">Winner!</h2>
+      <p id="winner-subtext" class="subtitle"></p>
+
+      <h3 class="section-title">Hand Reaction Order</h3>
+      <ul id="results-reaction-list" class="player-list"></ul>
+
+      <h3 class="section-title">Scoreboard (BOOST Only: +100 pts)</h3>
+      <ul id="results-score-list" class="player-list"></ul>
+
+      <div class="results-actions">
+        <button id="btn-play-again" class="btn btn-primary btn-lg hidden">Play Again</button>
+        <button id="btn-back-home" class="btn btn-ghost">Leave Room</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONFETTI CANVAS -->
+  <canvas id="confetti-canvas" class="confetti-canvas hidden"></canvas>
+
+  <!-- FLOATING ROOM CHAT WIDGET -->
+  <div id="chat-widget" class="chat-widget hidden">
+    <button id="btn-chat-toggle" class="chat-fab" title="Open Room Chat">
+      💬 <span id="chat-unread" class="chat-unread hidden">0</span>
+    </button>
+
+    <div id="chat-panel" class="chat-panel hidden">
+      <div class="chat-header">
+        <strong>Room Chat</strong>
+        <button id="btn-chat-close" class="chat-close">✖</button>
+      </div>
+      <div id="chat-messages" class="chat-messages"></div>
+      <div class="chat-quick-row">
+        <button type="button" class="quick-chat" data-msg="😂">😂</button>
+        <button type="button" class="quick-chat" data-msg="🔥">🔥</button>
+        <button type="button" class="quick-chat" data-msg="😱">😱</button>
+        <button type="button" class="quick-chat" data-msg="Hurry up! ⏱️">Hurry!</button>
+        <button type="button" class="quick-chat" data-msg="GG! 🎉">GG!</button>
+      </div>
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" type="text" maxlength="160" placeholder="Type a message..." autocomplete="off" />
+        <button type="submit" class="btn btn-secondary chat-send">Send</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>

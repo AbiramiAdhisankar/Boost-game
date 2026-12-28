@@ -18,9 +18,18 @@ app.get("/health", (_req, res) => {
 
 const rooms = new Map();
 
-const MIN_PLAYERS = 2; // Easy for testing; best with 3-8 players
+const MIN_PLAYERS = 2; // Easy for testing; best with 3-8+ players
 const MAX_PLAYERS = 8;
-const BOOST_POINTS = 100;
+const MAX_COMMON_PLAYERS = 30;
+
+// Points awarded by hand-placement rank (#1 = BOOST caller)
+function getPointsForRank(rank) {
+  if (rank === 1) return 100;
+  if (rank === 2) return 75;
+  if (rank === 3) return 50;
+  if (rank === 4) return 30;
+  return 15;
+}
 
 function generateRoomCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -40,7 +49,6 @@ function shuffle(array) {
   return arr;
 }
 
-// Returns the card label if the player holds AT LEAST 3 identical cards
 function getWinningCardLabel(hand) {
   const counts = {};
   for (const card of hand) {
@@ -60,6 +68,7 @@ function getPublicRoomState(room) {
 
   return {
     code: room.code,
+    isCommonGroup: Boolean(room.isCommonGroup),
     phase: room.phase, // "LOBBY" | "PLAYING" | "BOOST_REACTION" | "RESULTS"
     topic: room.topic,
     hostId: room.hostId,
@@ -68,7 +77,7 @@ function getPublicRoomState(room) {
     currentTurnId: activePlayer?.id || null,
     currentTurnName: activePlayer?.username || null,
     nextTurnName: nextPlayer?.username || null,
-    lastPass: room.lastPass, // { fromId, fromName, toId, toName, at }
+    lastPass: room.lastPass,
     boostCallerId: room.boostCallerId,
     boostCardLabel: room.boostCardLabel,
     reactionOrder: room.reactionOrder,
@@ -103,12 +112,29 @@ function findRoomBySocket(socketId) {
 }
 
 io.on("connection", (socket) => {
-  // CREATE ROOM
-  socket.on("room:create", ({ username, avatar }, cb) => {
+  // CREATE ROOM (Private random code OR Common Group custom code)
+  socket.on("room:create", ({ username, avatar, isCommonGroup, customCode }, cb) => {
     const cleanName = String(username || "").trim().slice(0, 18);
     if (!cleanName) return cb?.({ error: "Please enter a username." });
 
-    const code = generateRoomCode();
+    let code;
+    if (isCommonGroup) {
+      const cleaned = String(customCode || "")
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "")
+        .slice(0, 12);
+      if (cleaned.length < 3) {
+        return cb?.({ error: "Common group code must be 3–12 letters/numbers." });
+      }
+      if (rooms.has(cleaned)) {
+        return cb?.({ error: `Group "${cleaned}" already exists! Join it instead.` });
+      }
+      code = cleaned;
+    } else {
+      code = generateRoomCode();
+    }
+
     const player = {
       id: socket.id,
       username: cleanName,
@@ -121,6 +147,7 @@ io.on("connection", (socket) => {
 
     const room = {
       code,
+      isCommonGroup: Boolean(isCommonGroup),
       hostId: socket.id,
       phase: "LOBBY",
       topic: "Hero Names",
@@ -147,9 +174,13 @@ io.on("connection", (socket) => {
     if (!cleanName) return cb?.({ error: "Please enter a username." });
 
     const room = rooms.get(code);
-    if (!room) return cb?.({ error: "Room not found. Check the code." });
+    if (!room) return cb?.({ error: "Room/Group not found. Check the code." });
     if (room.phase !== "LOBBY") return cb?.({ error: "Game already in progress." });
-    if (room.players.length >= MAX_PLAYERS) return cb?.({ error: "Room is full." });
+
+    const limit = room.isCommonGroup ? MAX_COMMON_PLAYERS : MAX_PLAYERS;
+    if (room.players.length >= limit) {
+      return cb?.({ error: "Room is full." });
+    }
 
     const player = {
       id: socket.id,
@@ -164,6 +195,25 @@ io.on("connection", (socket) => {
     room.players.push(player);
     socket.join(code);
     cb?.({ ok: true, roomCode: code, playerId: socket.id });
+    broadcastRoom(room);
+  });
+
+  // HOST KICK / DELETE PLAYER
+  socket.on("lobby:kick_player", ({ playerId }) => {
+    const room = findRoomBySocket(socket.id);
+    if (!room || room.hostId !== socket.id || room.phase !== "LOBBY") return;
+    if (playerId === socket.id) return;
+
+    const idx = room.players.findIndex((p) => p.id === playerId);
+    if (idx === -1) return;
+
+    const [removed] = room.players.splice(idx, 1);
+    const kickedSocket = io.sockets.sockets.get(removed.id);
+    if (kickedSocket) {
+      kickedSocket.leave(room.code);
+      kickedSocket.emit("room:kicked", { reason: "You were removed by the host." });
+    }
+
     broadcastRoom(room);
   });
 
@@ -294,12 +344,10 @@ io.on("connection", (socket) => {
     const player = room.players.find((p) => p.id === socket.id);
     if (!player) return;
 
-    // Rule 1: Must complete at least 1 full round of passing first
     if (room.roundNumber < 2) {
       return cb?.({ error: "BOOST unlocks after 1 full round of passing!" });
     }
 
-    // Rule 2: Must have exactly 3 cards (pass the 4th card first)
     if (player.hand.length !== 3) {
       return cb?.({ error: "Pass your extra card first so you have 3 cards!" });
     }
@@ -309,11 +357,12 @@ io.on("connection", (socket) => {
       return cb?.({ error: "You need 3 identical cards to call BOOST!" });
     }
 
+    const firstPoints = getPointsForRank(1);
     room.phase = "BOOST_REACTION";
     room.boostCallerId = player.id;
     room.boostCardLabel = winningLabel;
     room.boostTimestamp = Date.now();
-    player.score += BOOST_POINTS;
+    player.score += firstPoints;
 
     room.reactionOrder = [
       {
@@ -322,6 +371,7 @@ io.on("connection", (socket) => {
         avatar: player.avatar,
         rank: 1,
         elapsedMs: 0,
+        pointsEarned: firstPoints,
         isCaller: true
       }
     ];
@@ -335,7 +385,7 @@ io.on("connection", (socket) => {
     cb?.({ ok: true });
   });
 
-  // PLACE HAND ON BOOST STACK
+  // PLACE HAND ON BOOST STACK (Awards ranked points to every player)
   socket.on("game:place_hand", () => {
     const room = findRoomBySocket(socket.id);
     if (!room || room.phase !== "BOOST_REACTION") return;
@@ -345,13 +395,18 @@ io.on("connection", (socket) => {
 
     if (room.reactionOrder.some((r) => r.id === player.id)) return;
 
+    const rank = room.reactionOrder.length + 1;
+    const pointsEarned = getPointsForRank(rank);
+    player.score += pointsEarned;
+
     const elapsedMs = Date.now() - room.boostTimestamp;
     room.reactionOrder.push({
       id: player.id,
       username: player.username,
       avatar: player.avatar,
-      rank: room.reactionOrder.length + 1,
+      rank,
       elapsedMs,
+      pointsEarned,
       isCaller: false
     });
 

@@ -49,7 +49,7 @@ function playTone(freq, duration = 0.12, type = "sine", volume = 0.14) {
     gain.connect(audioCtx.destination);
     osc.start();
     osc.stop(audioCtx.currentTime + duration);
-  } catch {}
+  } catch { }
 }
 
 const sfx = {
@@ -113,6 +113,13 @@ AVATARS.forEach((emoji, idx) => {
   avatarPicker.appendChild(btn);
 });
 
+// Common Group toggle
+const commonToggle = document.getElementById("common-group-toggle");
+const customCodeInput = document.getElementById("custom-code-input");
+commonToggle.addEventListener("change", () => {
+  customCodeInput.classList.toggle("hidden", !commonToggle.checked);
+});
+
 // Auto-fill room code from invite link (?room=XXXXXX)
 const urlRoom = new URLSearchParams(window.location.search).get("room");
 if (urlRoom) {
@@ -122,7 +129,9 @@ if (urlRoom) {
 // ==================== HOME ACTIONS ====================
 document.getElementById("btn-create-room").addEventListener("click", () => {
   const username = document.getElementById("username-input").value.trim();
-  socket.emit("room:create", { username, avatar: selectedAvatar }, (res) => {
+  const isCommonGroup = commonToggle.checked;
+  const customCode = customCodeInput.value.trim();
+  socket.emit("room:create", { username, avatar: selectedAvatar, isCommonGroup, customCode }, (res) => {
     if (res?.error) return showToast(res.error);
     myId = res.playerId;
   });
@@ -141,7 +150,7 @@ document.getElementById("btn-join-room").addEventListener("click", () => {
 function copyCurrentRoomCode() {
   if (!currentRoom) return;
   navigator.clipboard?.writeText(currentRoom.code);
-  showToast(`Copied room code: ${currentRoom.code}`);
+  showToast(`Copied code: ${currentRoom.code}`);
 }
 document.getElementById("btn-copy-code").addEventListener("click", copyCurrentRoomCode);
 document.getElementById("btn-game-copy").addEventListener("click", copyCurrentRoomCode);
@@ -241,6 +250,14 @@ document.querySelectorAll(".quick-chat").forEach((btn) => {
 });
 
 // ==================== SOCKET LISTENERS ====================
+socket.on("room:kicked", ({ reason }) => {
+  showToast(reason || "Removed from room.");
+  currentRoom = null;
+  myHand = [];
+  chatWidget.classList.add("hidden");
+  showView("home");
+});
+
 socket.on("hand:update", ({ cards, newestCardId: newId }) => {
   myHand = cards;
   newestCardId = newId;
@@ -306,6 +323,8 @@ socket.on("room:state", (room) => {
 function renderLobby(room, isHost) {
   document.getElementById("lobby-room-code").textContent = room.code;
   document.getElementById("player-count").textContent = room.players.length;
+  const labelSm = document.querySelector("#view-lobby .label-sm");
+  if (labelSm) labelSm.textContent = room.isCommonGroup ? "COMMON GROUP CODE" : "ROOM CODE";
 
   const topicInput = document.getElementById("topic-input");
   if (document.activeElement !== topicInput) topicInput.value = room.topic;
@@ -317,15 +336,24 @@ function renderLobby(room, isHost) {
   room.players.forEach((p) => {
     const li = document.createElement("li");
     li.className = "player-item";
+    const showKick = isHost && p.id !== myId;
     li.innerHTML = `
       <div class="player-meta">
         <span>${p.avatar}</span>
         <span>${p.username}${p.isHost ? '<span class="badge badge-host">HOST</span>' : ""}</span>
       </div>
-      <span class="badge ${p.hasSubmittedName ? "badge-ok" : "badge-wait"}">
-        ${p.hasSubmittedName ? "READY" : "WAITING"}
-      </span>
+      <div class="player-actions">
+        <span class="badge ${p.hasSubmittedName ? "badge-ok" : "badge-wait"}">
+          ${p.hasSubmittedName ? "READY" : "WAITING"}
+        </span>
+        ${showKick ? `<button type="button" class="btn-kick" title="Remove ${p.username}">✖</button>` : ""}
+      </div>
     `;
+    if (showKick) {
+      li.querySelector(".btn-kick").addEventListener("click", () => {
+        socket.emit("lobby:kick_player", { playerId: p.id });
+      });
+    }
     list.appendChild(li);
   });
 
@@ -393,7 +421,7 @@ function renderGame(room) {
       row.className = "reaction-item";
       row.innerHTML = `
         <span>#${r.rank} ${r.avatar} <strong>${r.username}</strong></span>
-        <span>${r.isCaller ? "BOOST CALLER" : `+${(r.elapsedMs / 1000).toFixed(2)}s`}</span>
+        <span>+${r.pointsEarned || 0} pts • ${r.isCaller ? "CALLER" : `+${(r.elapsedMs / 1000).toFixed(2)}s`}</span>
       `;
       stack.appendChild(row);
     });
@@ -408,6 +436,9 @@ function renderHand() {
   document.getElementById("hand-count").textContent = myHand.length;
 
   const isMyTurn = currentRoom && currentRoom.phase === "PLAYING" && currentRoom.currentTurnId === myId;
+  const boostBtn = document.getElementById("btn-boost");
+  const roundUnlocked = currentRoom && currentRoom.roundNumber >= 2;
+  const hasExactlyThree = myHand.length === 3;
 
   const counts = {};
   let hasThreeMatch = false;
@@ -416,7 +447,19 @@ function renderHand() {
     counts[key] = (counts[key] || 0) + 1;
     if (counts[key] >= 3) hasThreeMatch = true;
   }
-  document.getElementById("btn-boost").classList.toggle("pulse", hasThreeMatch);
+
+  const canBoost = roundUnlocked && hasExactlyThree;
+  boostBtn.disabled = !canBoost;
+  boostBtn.classList.toggle("pulse", canBoost && hasThreeMatch);
+
+  const boostHint = document.querySelector(".boost-hint");
+  if (!roundUnlocked) {
+    boostHint.innerHTML = "LOCKED: FINISH 1 FULL<br />ROUND OF PASSING FIRST";
+  } else if (!hasExactlyThree) {
+    boostHint.innerHTML = "PASS YOUR EXTRA CARD<br />TO UNLOCK BOOST!";
+  } else {
+    boostHint.innerHTML = "TAP WHEN YOU HAVE<br />3 MATCHING CARDS!";
+  }
 
   myHand.forEach((card) => {
     const el = document.createElement("div");
@@ -448,7 +491,7 @@ function renderResults(room, isHost) {
   document.getElementById("winner-heading").textContent =
     `${caller?.avatar || "🎉"} ${caller?.username || "Player"} Wins!`;
   document.getElementById("winner-subtext").textContent =
-    `Matched 3 × "${room.boostCardLabel}" and earned +100 pts`;
+    `Matched 3 × "${room.boostCardLabel}" — everyone earned ranked points!`;
 
   const reactionList = document.getElementById("results-reaction-list");
   reactionList.innerHTML = "";
@@ -457,7 +500,7 @@ function renderResults(room, isHost) {
     li.className = "player-item";
     li.innerHTML = `
       <div class="player-meta"><span>#${r.rank}</span><span>${r.avatar}</span><span>${r.username}</span></div>
-      <span>${r.isCaller ? "Caller (+100)" : `+${(r.elapsedMs / 1000).toFixed(2)}s`}</span>
+      <span><strong>+${r.pointsEarned || 0} pts</strong> • ${r.isCaller ? "Caller" : `+${(r.elapsedMs / 1000).toFixed(2)}s`}</span>
     `;
     reactionList.appendChild(li);
   });
